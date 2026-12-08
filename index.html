@@ -589,6 +589,17 @@
       margin-left: .4rem
     }
 
+    .cal-holiday-badge {
+      background: var(--red-dim);
+      color: var(--red);
+      font-size: .72rem;
+      font-weight: 700;
+      padding: .3rem .75rem;
+      border-radius: 40px;
+      border: 1px solid rgba(201, 43, 43, 0.2);
+      margin-left: .4rem
+    }
+
     .cal-weekdays {
       display: grid;
       grid-template-columns: repeat(7, 1fr);
@@ -664,7 +675,12 @@
       background: var(--red-dim);
       color: var(--red);
       border-color: rgba(201, 43, 43, 0.15);
-      cursor: default
+      cursor: pointer
+    }
+
+    .cal-day.holiday:hover {
+      background: rgba(201, 43, 43, 0.18);
+      border-color: var(--red)
     }
 
     .cal-day.today {
@@ -954,6 +970,20 @@
       padding: .3rem .75rem;
       border-radius: 40px;
       border: 1px solid rgba(14, 138, 118, 0.2);
+      margin-bottom: 1rem
+    }
+
+    .popup-holiday-note {
+      display: inline-flex;
+      align-items: center;
+      gap: .4rem;
+      background: var(--red-dim);
+      color: var(--red);
+      font-size: .72rem;
+      font-weight: 600;
+      padding: .3rem .75rem;
+      border-radius: 40px;
+      border: 1px solid rgba(201, 43, 43, 0.2);
       margin-bottom: 1rem
     }
 
@@ -1387,6 +1417,11 @@
       color: var(--teal)
     }
 
+    .badge-holiday {
+      background: var(--red-dim);
+      color: var(--red)
+    }
+
     .action-btn {
       padding: .3rem .7rem;
       border-radius: 6px;
@@ -1625,14 +1660,13 @@
     .admin-cal-day.day-holiday {
       background: var(--red-dim);
       color: var(--red);
-      border-color: rgba(201, 43, 43, 0.15);
-      cursor: default
+      border-color: rgba(201, 43, 43, 0.15)
     }
 
     .admin-cal-day.day-weekend-no {
       background: var(--surface3);
       color: var(--text3);
-      cursor: default;
+      cursor: pointer;
       border-color: transparent
     }
 
@@ -1836,6 +1870,12 @@
       background: var(--teal-dim);
       color: var(--teal);
       border: 1px solid rgba(14, 138, 118, .2)
+    }
+
+    .hol-hrs-badge {
+      background: var(--red-dim);
+      color: var(--red);
+      border: 1px solid rgba(201, 43, 43, .2)
     }
 
     .full-hrs-badge {
@@ -2089,7 +2129,7 @@
       <div class="subpage" id="sub-my-attendance">
         <div class="page-header">
           <div class="page-title">My Attendance</div>
-          <div class="page-subtitle">Click any working day — or a weekend — to mark your attendance</div>
+          <div class="page-subtitle">Click any working day, weekend, or holiday to mark your attendance</div>
         </div>
         <div class="cal-controls">
           <select class="ctrl-select" id="emp-month-sel" onchange="renderEmpCalendar()"></select>
@@ -2126,6 +2166,7 @@
               <div>
                 <span class="cal-working-badge" id="emp-working-badge">— working days</span>
                 <span class="cal-weekend-badge" id="emp-weekend-badge">— weekend</span>
+                <span class="cal-holiday-badge" id="emp-holiday-work-badge">— holiday</span>
               </div>
             </div>
             <div class="cal-weekdays">
@@ -2313,6 +2354,8 @@
       <div class="popup-subtitle" id="popup-subtitle"></div>
       <div id="popup-weekend-banner" style="display:none" class="popup-weekend-note">🕍 Weekend day — Part Time or Full
         Day only</div>
+      <div id="popup-holiday-banner" style="display:none" class="popup-holiday-note">🎉 Holiday — Part Time or Full Day
+        only (if you worked)</div>
       <div class="popup-options" id="popup-options">
         <div class="popup-option" onclick="selectOption('full')" id="opt-full">
           <div class="popup-option-icon">✅</div>
@@ -2417,7 +2460,7 @@
 
   <script>
     // ==================== CONFIG ====================
-    const MOCKAPI_BASE = 'https://622851569fd6174ca82027f1.mockapi.io';
+    const MOCKAPI_BASE = '';  // API served from same origin by ASP.NET Core
     const CALENDARIFIC_KEY = 'gADyxEcSFwDGC9uA8XXC376B19Dh4ir0';
     const COUNTRY = 'IL';
     const MONTH_NAMES = ['', 'January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -2433,7 +2476,7 @@
     let allUsers = [];
     let allAttendance = [];
     let allHolidays = [];
-    let popupState = { dateStr: null, selected: null, existing: null, isWeekend: false };
+    let popupState = { dateStr: null, selected: null, existing: null, isWeekend: false, isHoliday: false };
     let adminSelectedEmployee = null;
     let adminAllRecords = [];
 
@@ -2663,6 +2706,8 @@
       return `${y}-${mo}-${d}`;
     }
     function daysInMonth(y, m) { return new Date(y, m, 0).getDate(); }
+    // A record counts as "off-day work" (weekend OR holiday) for hours purposes
+    function isOffDayRec(r) { return !!(r && (r.isWeekend || r.isHoliday)); }
 
     // ==================== EMPLOYEE CALENDAR ====================
     async function renderEmpCalendar() {
@@ -2680,13 +2725,13 @@
       const attendMap = {};
       allAttendance.forEach(r => { attendMap[r.date] = r; });
 
-      let working = 0, weekendDays = 0, holidays = 0, fullDays = 0, leaves = 0, sick = 0, part = 0, weekendWorked = 0;
+      let working = 0, weekendDays = 0, holidays = 0, fullDays = 0, leaves = 0, sick = 0, part = 0, weekendWorked = 0, holidayWorked = 0;
       const total = daysInMonth(y, m);
       for (let d = 1; d <= total; d++) {
         const date = new Date(y, m - 1, d); const key = dateKey(date);
         const hol = getHolidayForDate(key); const isWk = isWeekend(date);
         if (isWk) { weekendDays++; const rec = attendMap[key]; if (rec && (rec.type === 'full' || rec.type === 'part')) weekendWorked++; continue; }
-        if (hol) { holidays++; continue; }
+        if (hol) { holidays++; const rec = attendMap[key]; if (rec && (rec.type === 'full' || rec.type === 'part')) holidayWorked++; continue; }
         working++;
         const rec = attendMap[key];
         if (rec) { if (rec.type === 'full') fullDays++; else if (rec.type === 'leave') leaves++; else if (rec.type === 'sick') sick++; else if (rec.type === 'part') part++; }
@@ -2695,6 +2740,7 @@
       document.getElementById('emp-cal-title').textContent = `${MONTH_NAMES[m]} ${y}`;
       document.getElementById('emp-working-badge').textContent = `${working} working days`;
       document.getElementById('emp-weekend-badge').textContent = `${weekendWorked}/${weekendDays} weekend marked`;
+      document.getElementById('emp-holiday-work-badge').textContent = `${holidayWorked}/${holidays} holiday marked`;
 
       document.getElementById('emp-stats').innerHTML = `
     <div class="stat-card stat-blue"><div class="stat-label">Working Days</div><div class="stat-val">${working}</div><div class="stat-sub">${MONTH_NAMES[m]}</div></div>
@@ -2703,6 +2749,7 @@
     <div class="stat-card stat-red"><div class="stat-label">Sick Leave</div><div class="stat-val">${sick}</div><div class="stat-sub">days</div></div>
     <div class="stat-card stat-purple"><div class="stat-label">Part Time</div><div class="stat-val">${part}</div><div class="stat-sub">days</div></div>
     <div class="stat-card stat-teal"><div class="stat-label">Weekend Work</div><div class="stat-val">${weekendWorked}</div><div class="stat-sub">days</div></div>
+    <div class="stat-card stat-red"><div class="stat-label">Holiday Work</div><div class="stat-val">${holidayWorked}</div><div class="stat-sub">days</div></div>
   `;
 
       const daysEl = document.getElementById('emp-cal-days'); daysEl.innerHTML = '';
@@ -2728,7 +2775,7 @@
         if (rec && rec.type === 'part' && rec.startTime) inner += `<div class="day-hours">${rec.startTime}–${rec.endTime}</div>`;
         if (rec) inner += `<div class="day-dot day-dot-${rec.type}"></div>`;
         cell.innerHTML = inner;
-        if (!hol) { cell.onclick = () => openMarkPopup(key, rec, isWk); }
+        cell.onclick = () => openMarkPopup(key, rec, isWk, !!hol);
         if (hol) cell.title = hol.name;
         daysEl.appendChild(cell);
       }
@@ -2739,6 +2786,7 @@
     <div class="attend-row"><div class="attend-label"><div class="attend-dot" style="background:var(--green)"></div>Full Day / Half Day</div><div class="attend-val" style="color:var(--green)">${fullDays}</div></div>
      <div class="attend-row"><div class="attend-label"><div class="attend-dot" style="background:var(--red)"></div>Leave / Sick Leave</div><div class="attend-val" style="color:var(--red)">${sick}</div></div>
      <div class="attend-row"><div class="attend-label"><div class="attend-dot" style="background:var(--teal)"></div>Weekend Work</div><div class="attend-val" style="color:var(--teal)">${weekendWorked}</div></div>
+     <div class="attend-row"><div class="attend-label"><div class="attend-dot" style="background:var(--red)"></div>Holiday Work</div><div class="attend-val" style="color:var(--red)">${holidayWorked}</div></div>
     <div class="attend-row" style="border-top:1px solid var(--border2);margin-top:.5rem;padding-top:.75rem"><div class="attend-label" style="font-weight:700">Unmarked (weekdays)</div><div class="attend-val" style="color:var(--text2)">${working - markedTotal}</div></div>
   `;
 
@@ -2752,16 +2800,22 @@
     }
 
     // ==================== MARK POPUP ====================
-    function openMarkPopup(dateStr, existing, isWknd = false) {
-      popupState = { dateStr, selected: existing?.type || null, existing, isWeekend: isWknd };
+    function openMarkPopup(dateStr, existing, isWknd = false, isHol = false) {
+      popupState = { dateStr, selected: existing?.type || null, existing, isWeekend: isWknd, isHoliday: isHol };
       const d = new Date(dateStr);
       document.getElementById('popup-date-label').textContent = d.toLocaleDateString('en-US', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
-      document.getElementById('popup-subtitle').textContent = '';
-      const banner = document.getElementById('popup-weekend-banner');
+      const hol = getHolidayForDate(dateStr);
+      document.getElementById('popup-subtitle').textContent = isHol && hol ? hol.name : '';
+      const wkndBanner = document.getElementById('popup-weekend-banner');
+      const holBanner = document.getElementById('popup-holiday-banner');
       const optLeave = document.getElementById('opt-leave');
       const optSick = document.getElementById('opt-sick');
-      if (isWknd) { banner.style.display = 'inline-flex'; optLeave.style.display = 'none'; optSick.style.display = 'none'; }
-      else { banner.style.display = 'none'; optLeave.style.display = 'flex'; optSick.style.display = 'flex'; }
+      const restricted = isWknd || isHol;
+      if (isHol) { holBanner.style.display = 'inline-flex'; wkndBanner.style.display = 'none'; }
+      else if (isWknd) { wkndBanner.style.display = 'inline-flex'; holBanner.style.display = 'none'; }
+      else { wkndBanner.style.display = 'none'; holBanner.style.display = 'none'; }
+      if (restricted) { optLeave.style.display = 'none'; optSick.style.display = 'none'; }
+      else { optLeave.style.display = 'flex'; optSick.style.display = 'flex'; }
       ['full', 'leave', 'sick', 'part'].forEach(t => document.getElementById('opt-' + t).classList.remove('selected'));
       document.getElementById('part-time-section').classList.remove('show');
       document.getElementById('btn-clear-mark').style.display = existing ? 'block' : 'none';
@@ -2776,7 +2830,7 @@
       document.getElementById('mark-popup').classList.add('open');
     }
     function selectOption(type) {
-      if (popupState.isWeekend && (type === 'leave' || type === 'sick')) { showToast('Leave/Sick not applicable on weekends', 'error'); return; }
+      if ((popupState.isWeekend || popupState.isHoliday) && (type === 'leave' || type === 'sick')) { showToast('Leave/Sick not applicable on weekends or holidays', 'error'); return; }
       popupState.selected = type;
       ['full', 'leave', 'sick', 'part'].forEach(t => document.getElementById('opt-' + t).classList.remove('selected'));
       document.getElementById('opt-' + type).classList.add('selected');
@@ -2791,6 +2845,7 @@
         type: popupState.selected, month: parseInt(popupState.dateStr.split('-')[1]),
         year: parseInt(popupState.dateStr.split('-')[0]),
         isWeekend: popupState.isWeekend || false,
+        isHoliday: popupState.isHoliday || false,
         createdAt: new Date().toISOString()
       };
       if (popupState.selected === 'part') { rec.startTime = document.getElementById('pt-start').value; rec.endTime = document.getElementById('pt-end').value; }
@@ -2973,9 +3028,9 @@
           else cell.classList.add('day-low');
         }
         if (isT) cell.classList.add('day-today');
-        const countLabel = hol ? 'HOL' : isWk ? 'WKD' : (dayRecs.length > 0 ? `${present}/${totalEmp}` : '—');
+        const countLabel = hol ? (dayRecs.length > 0 ? `${present}/${totalEmp}` : 'HOL') : isWk ? 'WKD' : (dayRecs.length > 0 ? `${present}/${totalEmp}` : '—');
         cell.innerHTML = `<span style="font-size:.8rem;font-weight:600">${d}</span>${emojiLabel ? `<span style="font-size:.55rem;line-height:1">${emojiLabel}</span>` : ''}<span class="day-count">${countLabel}</span>`;
-        if (!hol) { cell.onclick = () => openDateSummary(key, m, y, records, users, hol, isWk); }
+        cell.onclick = () => openDateSummary(key, m, y, records, users, hol, isWk);
         container.appendChild(cell);
       }
     }
@@ -2997,7 +3052,7 @@
       const statGrid = document.getElementById('ds-stat-grid');
       if (isWk || hol) {
         statGrid.innerHTML = `
-      <div class="date-stat"><div class="date-stat-num" style="color:var(--green)">${present}</div><div class="date-stat-lbl">Weekend Workers</div></div>
+      <div class="date-stat"><div class="date-stat-num" style="color:var(--green)">${present}</div><div class="date-stat-lbl">${hol ? 'Holiday Workers' : 'Weekend Workers'}</div></div>
       <div class="date-stat"><div class="date-stat-num" style="color:var(--purple)">${part}</div><div class="date-stat-lbl">Part Time</div></div>`;
       } else {
         statGrid.innerHTML = `
@@ -3015,7 +3070,7 @@
         if (!u) return; // skip orphaned records
         const badgeMap = { full: 'badge-full', leave: 'badge-leave', sick: 'badge-sick', part: 'badge-part' };
         const labelMap = { full: 'Full Day', leave: 'Leave', sick: 'Sick', part: 'Part Time' };
-        const timeNote = r.type === 'part' && r.startTime ? ` (${r.startTime}–${r.endTime || ''})` : r.isWeekend ? ' 🕍 Wknd' : '';
+        const timeNote = r.type === 'part' && r.startTime ? ` (${r.startTime}–${r.endTime || ''})` : r.isHoliday ? ' 🎉 Holiday' : r.isWeekend ? ' 🕍 Wknd' : '';
         allRows.push(`<div class="date-emp-row">
       <div class="date-emp-name">
         <div style="width:24px;height:24px;border-radius:50%;background:var(--accent-dim);border:1.5px solid var(--accent);display:flex;align-items:center;justify-content:center;font-size:.6rem;font-weight:700;color:var(--accent)">${(u.name || '?').split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase()}</div>
@@ -3027,7 +3082,7 @@
       </div>
     </div>`);
       });
-      if (!isWk) {
+      if (!isWk && !hol) {
         employees.filter(u => !markedIds.includes(u.id)).forEach(u => {
           allRows.push(`<div class="date-emp-row">
         <div class="date-emp-name">
@@ -3058,11 +3113,12 @@
       for (let d = 1; d <= total; d++) { const date = new Date(y, m - 1, d); const key = dateKey(date); if (!isWeekend(date) && !getHolidayForDate(key)) workDays++; }
       const rows = filtered.map(u => {
         const userRecs = records.filter(r => r.userId === u.id);
-        const full = userRecs.filter(r => r.type === 'full' && !r.isWeekend).length;
+        const full = userRecs.filter(r => r.type === 'full' && !r.isWeekend && !r.isHoliday).length;
         const leave = userRecs.filter(r => r.type === 'leave').length;
         const sick = userRecs.filter(r => r.type === 'sick').length;
-        const part = userRecs.filter(r => r.type === 'part' && !r.isWeekend).length;
+        const part = userRecs.filter(r => r.type === 'part' && !r.isWeekend && !r.isHoliday).length;
         const wkndWork = userRecs.filter(r => r.isWeekend && (r.type === 'full' || r.type === 'part')).length;
+        const holWork = userRecs.filter(r => r.isHoliday && (r.type === 'full' || r.type === 'part')).length;
         const unmarked = Math.max(0, workDays - (full + leave + sick + part));
         return `<tr style="cursor:pointer" onclick="selectAdminEmployee(${JSON.stringify(u).replace(/"/g, '&quot;')})">
       <td><div style="display:flex;align-items:center;gap:.6rem">
@@ -3074,11 +3130,12 @@
       <td><span class="badge badge-sick">${sick}</span></td>
       <td><span class="badge badge-part">${part}</span></td>
       <td><span class="badge badge-weekend">${wkndWork}</span></td>
+      <td><span class="badge badge-holiday">${holWork}</span></td>
       <td style="color:${unmarked > 0 ? 'var(--text2)' : 'var(--green)'}">${unmarked}</td>
     </tr>`;
       });
       wrap.innerHTML = `<table><thead><tr>
-    <th>Employee</th><th>Full Days</th><th>Leave</th><th>Sick</th><th>Part</th><th>Wknd Work</th><th>Unmarked</th>
+    <th>Employee</th><th>Full Days</th><th>Leave</th><th>Sick</th><th>Part</th><th>Wknd Work</th><th>Holiday Work</th><th>Unmarked</th>
   </tr></thead><tbody>${rows.join('')}</tbody></table>`;
     }
 
@@ -3110,21 +3167,25 @@
 
       const attendMap = {};
       records.forEach(r => { attendMap[r.date] = r; });
-      let working = 0, full = 0, leave = 0, sick = 0, part = 0, wkndWork = 0, partActualHrs = 0;
+      let working = 0, full = 0, leave = 0, sick = 0, part = 0, wkndWork = 0, holWork = 0, partActualHrs = 0;
       const total = daysInMonth(y, m);
       for (let d = 1; d <= total; d++) {
         const date = new Date(y, m - 1, d); const key = dateKey(date);
         const isWk = isWeekend(date);
-        if (!isWk && !getHolidayForDate(key)) {
+        const hol = getHolidayForDate(key);
+        if (!isWk && !hol) {
           working++;
           const r = attendMap[key];
           if (r) { if (r.type === 'full') full++; else if (r.type === 'leave') leave++; else if (r.type === 'sick') sick++; else if (r.type === 'part') { part++; if (r.startTime && r.endTime) { const [sh, sm] = r.startTime.split(':').map(Number), [eh, em] = r.endTime.split(':').map(Number); partActualHrs += (eh * 60 + em - sh * 60 - sm) / 60; } } }
         } else if (isWk) {
           const r = attendMap[key];
           if (r && (r.type === 'full' || r.type === 'part')) wkndWork++;
+        } else if (hol) {
+          const r = attendMap[key];
+          if (r && (r.type === 'full' || r.type === 'part')) holWork++;
         }
       }
-      const workedHours = ((full+wkndWork) * 8.4) + partActualHrs;
+      const workedHours = ((full + wkndWork + holWork) * 8.4) + partActualHrs;
       const initials = (user.name || '?').split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase();
       const firstDay = new Date(y, m - 1, 1).getDay();
       let calCells = '';
@@ -3174,9 +3235,10 @@
       <div class="attend-row"><div class="attend-label"><div class="attend-dot" style="background:var(--red)"></div>Sick</div><div class="attend-val" style="color:var(--red)">${sick}</div></div>
       <div class="attend-row"><div class="attend-label"><div class="attend-dot" style="background:var(--purple)"></div>Part Time</div><div class="attend-val" style="color:var(--purple)">${part}</div></div>
       <div class="attend-row"><div class="attend-label"><div class="attend-dot" style="background:var(--teal)"></div>Weekend Work</div><div class="attend-val" style="color:var(--teal)">${wkndWork}</div></div>
+      <div class="attend-row"><div class="attend-label"><div class="attend-dot" style="background:var(--red)"></div>Holiday Work</div><div class="attend-val" style="color:var(--red)">${holWork}</div></div>
       <div class="attend-row"><div class="attend-label">Unmarked</div><div class="attend-val" style="color:var(--text2)">${Math.max(0, working - (full + leave + sick + part))}</div></div>
       <div class="attend-row" style="border-top:1.5px solid var(--border2);margin-top:.25rem;padding-top:.6rem"><div class="attend-label" style="font-weight:700">⏱ Worked Hours</div><div class="attend-val" style="color:var(--blue);font-weight:700">${workedHours.toFixed(1)}h</div></div>
-      <div style="font-size:.65rem;color:var(--text3);margin-top:.25rem">Full days ×8.4h + Part time actual hours</div>
+      <div style="font-size:.65rem;color:var(--text3);margin-top:.25rem">Full days (incl. weekend/holiday) ×8.4h + Part time actual hours</div>
     </div>
   </div>`;
     }
@@ -3224,14 +3286,20 @@
         }
         document.getElementById('admin-absentees').innerHTML = absenteesHTML;
         const typeCount = { full: 0, leave: 0, sick: 0, part: 0 };
-        cleanRecords.forEach(r => { if (typeCount[r.type] !== undefined) typeCount[r.type]++; });
+        cleanRecords.forEach(r => {
+          if (r.type === 'full') { if (!r.isWeekend && !r.isHoliday) typeCount.full++; }
+          else if (r.type === 'part') { if (!r.isWeekend && !r.isHoliday) typeCount.part++; }
+          else if (typeCount[r.type] !== undefined) { typeCount[r.type]++; }
+        });
         const weekendWork = cleanRecords.filter(r => r.isWeekend && (r.type === 'full' || r.type === 'part')).length;
+        const holidayWork = cleanRecords.filter(r => r.isHoliday && (r.type === 'full' || r.type === 'part')).length;
         document.getElementById('admin-this-month').innerHTML = `
       <div class="attend-row"><div class="attend-label"><div class="attend-dot" style="background:var(--green)"></div>Full Days</div><div class="attend-val" style="color:var(--green)">${typeCount.full}</div></div>
       <div class="attend-row"><div class="attend-label"><div class="attend-dot" style="background:var(--amber)"></div>Leave</div><div class="attend-val" style="color:var(--amber)">${typeCount.leave}</div></div>
       <div class="attend-row"><div class="attend-label"><div class="attend-dot" style="background:var(--red)"></div>Sick</div><div class="attend-val" style="color:var(--red)">${typeCount.sick}</div></div>
       <div class="attend-row"><div class="attend-label"><div class="attend-dot" style="background:var(--purple)"></div>Part Time</div><div class="attend-val" style="color:var(--purple)">${typeCount.part}</div></div>
       <div class="attend-row"><div class="attend-label"><div class="attend-dot" style="background:var(--teal)"></div>Weekend Work</div><div class="attend-val" style="color:var(--teal)">${weekendWork}</div></div>
+      <div class="attend-row"><div class="attend-label"><div class="attend-dot" style="background:var(--red)"></div>Holiday Work</div><div class="attend-val" style="color:var(--red)">${holidayWork}</div></div>
     `;
         const monthHols = allHolidays.filter(h => { const d = new Date(h.date.iso); return d.getMonth() + 1 === m && d.getFullYear() === y; });
         document.getElementById('admin-holiday-count').textContent = monthHols.length;
@@ -3259,10 +3327,10 @@
 
     function _calcEmpStats(u, cleanRecs) {
       const recs = cleanRecs.filter(r => r.userId === u.id);
-      const full = recs.filter(r => r.type === 'full' && !r.isWeekend).length;
+      const full = recs.filter(r => r.type === 'full' && !r.isWeekend && !r.isHoliday).length;
       const leave = recs.filter(r => r.type === 'leave').length;
       const sick = recs.filter(r => r.type === 'sick').length;
-      const part = recs.filter(r => r.type === 'part' && !r.isWeekend).length;
+      const part = recs.filter(r => r.type === 'part' && !r.isWeekend && !r.isHoliday).length;
       // Weekend: full days = 8.4h each; part days = actual hours
       const wkndFull = recs.filter(r => r.isWeekend && r.type === 'full').length;
       const wkndPartRecs = recs.filter(r => r.isWeekend && r.type === 'part');
@@ -3270,18 +3338,25 @@
       wkndPartRecs.forEach(r => { if (r.startTime && r.endTime) { const [sh, sm] = r.startTime.split(':').map(Number), [eh, em] = r.endTime.split(':').map(Number); wkndPartHrs += (eh * 60 + em - sh * 60 - sm) / 60; } });
       const wkndWork = wkndFull + wkndPartRecs.length;
       const wkndHrs = (wkndFull * 8.4) + wkndPartHrs;
+      // Holiday: full days = 8.4h each; part days = actual hours
+      const holFull = recs.filter(r => r.isHoliday && r.type === 'full').length;
+      const holPartRecs = recs.filter(r => r.isHoliday && r.type === 'part');
+      let holPartHrs = 0;
+      holPartRecs.forEach(r => { if (r.startTime && r.endTime) { const [sh, sm] = r.startTime.split(':').map(Number), [eh, em] = r.endTime.split(':').map(Number); holPartHrs += (eh * 60 + em - sh * 60 - sm) / 60; } });
+      const holWork = holFull + holPartRecs.length;
+      const holHrs = (holFull * 8.4) + holPartHrs;
       // Part-time (weekday) actual hours
       let partActualHrs = 0;
-      recs.filter(r => r.type === 'part' && !r.isWeekend).forEach(r => { if (r.startTime && r.endTime) { const [sh, sm] = r.startTime.split(':').map(Number), [eh, em] = r.endTime.split(':').map(Number); partActualHrs += (eh * 60 + em - sh * 60 - sm) / 60; } });
-      const workedHours = (full * 8.4) + partActualHrs + wkndHrs;
-      return { full, leave, sick, part, wkndWork, wkndFull, wkndPartHrs, wkndPartRecs: wkndPartRecs.length, wkndHrs, partActualHrs, workedHours };
+      recs.filter(r => r.type === 'part' && !r.isWeekend && !r.isHoliday).forEach(r => { if (r.startTime && r.endTime) { const [sh, sm] = r.startTime.split(':').map(Number), [eh, em] = r.endTime.split(':').map(Number); partActualHrs += (eh * 60 + em - sh * 60 - sm) / 60; } });
+      const workedHours = (full * 8.4) + partActualHrs + wkndHrs + holHrs;
+      return { full, leave, sick, part, wkndWork, wkndFull, wkndPartHrs, wkndPartRecs: wkndPartRecs.length, wkndHrs, holWork, holFull, holPartHrs, holPartRecs: holPartRecs.length, holHrs, partActualHrs, workedHours };
     }
 
     function _renderReports(employees, workDays, m, y, cleanRecs) {
       const wrap = document.getElementById('admin-reports-wrap');
       const meta = `<div style="margin-bottom:1rem;font-size:.8rem;color:var(--text2)">
     Showing ${employees.length} employee${employees.length !== 1 ? 's' : ''} — ${MONTH_NAMES[m]} ${y} —
-    Working days: <b>${workDays}</b> &nbsp;|&nbsp; 1 Full Day = <b>8.4h</b> &nbsp;|&nbsp; Weekend Full = <b>8.4h</b>
+    Working days: <b>${workDays}</b> &nbsp;|&nbsp; 1 Full Day = <b>8.4h</b> &nbsp;|&nbsp; Weekend/Holiday Full = <b>8.4h</b>
   </div>`;
 
       if (_reportView === 'card') {
@@ -3308,6 +3383,7 @@
           <div class="report-stat"><div class="report-stat-num" style="color:var(--green)">${s.full}</div><div class="report-stat-lbl">Full Days</div></div>
           <div class="report-stat"><div class="report-stat-num" style="color:var(--purple)">${s.part}</div><div class="report-stat-lbl">Part Time</div></div>
           <div class="report-stat"><div class="report-stat-num" style="color:var(--teal)">${s.wkndWork}</div><div class="report-stat-lbl">Weekend Work</div></div>
+          <div class="report-stat"><div class="report-stat-num" style="color:var(--red)">${s.holWork}</div><div class="report-stat-lbl">Holiday Work</div></div>
           <div class="report-stat"><div class="report-stat-num" style="color:var(--amber)">${s.leave}</div><div class="report-stat-lbl">Leave Days</div></div>
           <div class="report-stat"><div class="report-stat-num" style="color:var(--red)">${s.sick}</div><div class="report-stat-lbl">Sick Leave</div></div>
         </div>
@@ -3315,6 +3391,7 @@
           <div class="report-hours-chip" style="background:var(--green-dim);color:var(--green);border:1.5px solid rgba(26,140,82,.2)">✅ Full: ${s.full} × 8.4h = ${(s.full * 8.4).toFixed(1)}h</div>
           <div class="report-hours-chip" style="background:var(--purple-dim);color:var(--purple);border:1.5px solid rgba(123,63,196,.2)">⏰ Part: ${s.partActualHrs.toFixed(1)}h actual</div>
           <div class="report-hours-chip" style="background:var(--teal-dim);color:var(--teal);border:1.5px solid rgba(14,138,118,.2)">🕍 Wknd: ${s.wkndFull}×8.4h + ${s.wkndPartHrs.toFixed(1)}h = ${s.wkndHrs.toFixed(1)}h</div>
+          <div class="report-hours-chip" style="background:var(--red-dim);color:var(--red);border:1.5px solid rgba(201,43,43,.2)">🎉 Holiday: ${s.holFull}×8.4h + ${s.holPartHrs.toFixed(1)}h = ${s.holHrs.toFixed(1)}h</div>
           <div class="report-hours-chip" style="background:var(--amber-dim);color:var(--amber);border:1.5px solid rgba(192,122,16,.2)">🌴 Leave: ${s.leave} day${s.leave !== 1 ? 's' : ''}</div>
           <div class="report-hours-chip" style="background:var(--red-dim);color:var(--red);border:1.5px solid rgba(201,43,43,.2)">🤒 Sick: ${s.sick} day${s.sick !== 1 ? 's' : ''}</div>
         </div>
@@ -3332,9 +3409,11 @@
           if (s.part > 0) calcParts.push(`<span class="calc-badge part-hrs-badge">⏰ Part (wkday): ${s.partActualHrs.toFixed(1)}h actual</span>`);
           if (s.wkndFull > 0) calcParts.push(`<span class="calc-badge wknd-hrs-badge">🕍 Wknd Full: ${s.wkndFull} × 8.4h = ${(s.wkndFull * 8.4).toFixed(1)}h</span>`);
           if (s.wkndPartRecs > 0) calcParts.push(`<span class="calc-badge wknd-hrs-badge">🕍 Wknd Part: ${s.wkndPartHrs.toFixed(1)}h actual</span>`);
+          if (s.holFull > 0) calcParts.push(`<span class="calc-badge hol-hrs-badge">🎉 Holiday Full: ${s.holFull} × 8.4h = ${(s.holFull * 8.4).toFixed(1)}h</span>`);
+          if (s.holPartRecs > 0) calcParts.push(`<span class="calc-badge hol-hrs-badge">🎉 Holiday Part: ${s.holPartHrs.toFixed(1)}h actual</span>`);
           if (s.leave > 0) calcParts.push(`<span class="calc-badge" style="background:var(--amber-dim);color:var(--amber);border:1px solid rgba(192,122,16,.2)">🌴 Leave: ${s.leave}d = 0h</span>`);
           if (s.sick > 0) calcParts.push(`<span class="calc-badge" style="background:var(--red-dim);color:var(--red);border:1px solid rgba(201,43,43,.2)">🤒 Sick: ${s.sick}d = 0h</span>`);
-          const formula = `(${s.full}×8.4) + ${s.partActualHrs.toFixed(1)} + (${s.wkndFull}×8.4) + ${s.wkndPartHrs.toFixed(1)} = <b>${s.workedHours.toFixed(1)}h</b>`;
+          const formula = `(${s.full}×8.4) + ${s.partActualHrs.toFixed(1)} + (${s.wkndFull}×8.4) + ${s.wkndPartHrs.toFixed(1)} + (${s.holFull}×8.4) + ${s.holPartHrs.toFixed(1)} = <b>${s.workedHours.toFixed(1)}h</b>`;
           return `<tr>
         <td class="col-emp">
           <div class="excel-emp-cell">
@@ -3349,6 +3428,7 @@
         <td class="col-num" style="color:var(--green)">${s.full}</td>
         <td class="col-num" style="color:var(--purple)">${s.part}</td>
         <td class="col-num" style="color:var(--teal)">${s.wkndWork}</td>
+        <td class="col-num" style="color:var(--red)">${s.holWork}</td>
         <td class="col-num" style="color:var(--amber)">${s.leave}</td>
         <td class="col-num" style="color:var(--red)">${s.sick}</td>
         <td class="col-hrs" style="color:var(--blue)">${s.workedHours.toFixed(1)}<span style="font-size:.65rem;color:var(--text3);font-weight:400">h</span></td>
@@ -3367,6 +3447,7 @@
             <th class="col-num">Full Days</th>
             <th class="col-num">Part Time</th>
             <th class="col-num">Weekend Work</th>
+            <th class="col-num">Holiday Work</th>
             <th class="col-num">Leave</th>
             <th class="col-num">Sick</th>
             <th class="col-hrs">Total Hours</th>
